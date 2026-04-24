@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>Dashboard Margin Pro + Tracking</title>
+
+<style>
+body { font-family: Arial; background:#0f172a; color:#fff; padding:20px; }
+.container { max-width:1100px; margin:auto; }
+.card { background:#1e293b; padding:15px; border-radius:10px; margin-bottom:15px; }
+.grid { display:grid; grid-template-columns:1fr 1fr; gap:15px; }
+input { width:100%; padding:6px; margin-top:4px; border-radius:6px; border:none; }
+button { width:100%; padding:10px; margin-top:10px; background:#22c55e; border:none; border-radius:8px; font-weight:bold; }
+
+.result { background:#020617; padding:10px; border-radius:8px; margin-top:10px; }
+
+/* status */
+.status { margin-top:8px; padding:6px; border-radius:6px; text-align:center; font-weight:bold; }
+.danger { background:#ef4444; }
+.warning { background:#f59e0b; }
+.safe { background:#3b82f6; }
+.scaling { background:#22c55e; }
+
+/* visual */
+.bar { height:20px; display:flex; margin-top:8px; border-radius:6px; overflow:hidden; }
+.seg { font-size:10px; display:flex; align-items:center; justify-content:center; }
+.fee { background:#ef4444; }
+.fixed { background:#f59e0b; }
+.hpp { background:#3b82f6; }
+.profit { background:#22c55e; }
+
+table { border-collapse: collapse; }
+td, th { padding:4px; }
+</style>
+</head>
+
+<body>
+<div class="container">
+<h2>Dashboard Margin Pro + Tracking</h2>
+
+<div class="grid">
+
+<div class="card">
+<h3>Flashdisk</h3>
+<input id="f_supplier" placeholder="Supplier">
+<input id="f_ship" placeholder="Ongkir">
+<input id="f_other" placeholder="Biaya lain">
+<input id="f_price" placeholder="Harga jual">
+<div id="f_output" class="result"></div>
+<div id="f_visual"></div>
+<canvas id="f_chart" height="200"></canvas>
+</div>
+
+<div class="card">
+<h3>Gamepad</h3>
+<input id="g_supplier" placeholder="Supplier">
+<input id="g_ship" placeholder="Ongkir">
+<input id="g_other" placeholder="Biaya lain">
+<input id="g_price" placeholder="Harga jual">
+<div id="g_output" class="result"></div>
+<div id="g_visual"></div>
+<canvas id="g_chart" height="200"></canvas>
+</div>
+
+</div>
+
+<div class="card">
+<h3>Global</h3>
+<input id="fee" value="25.7" placeholder="Fee Marketplace %">
+<input id="affiliate" value="10" placeholder="Affiliate %">
+<label><input type="checkbox" id="affiliate_toggle" checked> Affiliate ON</label>
+<input id="fixed" value="3750" placeholder="Biaya tetap">
+<input id="target_margin" value="30" placeholder="Target Margin %">
+
+<h4>Iklan</h4>
+<input id="cac" value="10000" placeholder="CAC / order">
+<input id="ads_spend" value="1000000" placeholder="Total Ads Spend">
+<input id="orders" value="100" placeholder="Jumlah Order">
+
+<button onclick="hitung()">Hitung</button>
+<button onclick="exportCSV()">Export CSV</button>
+</div>
+
+<div class="card">
+<h3>History</h3>
+<div id="history_table"></div>
+</div>
+
+</div>
+
+<script>
+let historyData = [];
+
+function calc(a,b,c){ return a+b+c; }
+
+function getStatus(m){
+ if(m<20) return ["BAHAYA","danger"];
+ if(m<30) return ["TIPIS","warning"];
+ if(m<40) return ["SEHAT","safe"];
+ return ["SCALING","scaling"];
+}
+
+function adsStatus(p){
+ if(p<0) return ["RUGI IKLAN","danger"];
+ if(p<5000) return ["TIPIS","warning"];
+ if(p<15000) return ["UNTUNG","safe"];
+ return ["SCALING IKLAN","scaling"];
+}
+
+function roasStatus(r){
+ if(r<1) return ["RUGI TOTAL","danger"];
+ if(r<2) return ["BREAK EVEN","warning"];
+ if(r<3) return ["CUKUP","safe"];
+ return ["SCALE AGRESIF","scaling"];
+}
+
+function getPrice(hpp,fixed,fee,target){
+ return Math.round((hpp+fixed)/(1-fee-target/100));
+}
+
+function renderVisual(id,price,fee,fixed,hpp,profit){
+ if(!price) return;
+ let f=(fee/price)*100, fx=(fixed/price)*100, h=(hpp/price)*100, p=(profit/price)*100;
+ document.getElementById(id).innerHTML=
+ `<div class="bar">
+  <div class="seg fee" style="width:${f}%">Fee</div>
+  <div class="seg fixed" style="width:${fx}%">Fix</div>
+  <div class="seg hpp" style="width:${h}%">HPP</div>
+  <div class="seg profit" style="width:${p}%">Profit</div>
+ </div>`;
+}
+
+function drawChart(id,hpp,fixed,fee){
+ const c=document.getElementById(id);
+ const ctx=c.getContext("2d");
+ const w=c.width=c.offsetWidth;
+ const h=c.height;
+ ctx.clearRect(0,0,w,h);
+
+ let profits=[];
+ let minP=hpp*1.5, maxP=hpp*4;
+
+ for(let p=minP;p<=maxP;p+=(maxP-minP)/30){
+  profits.push(p-(p*fee)-fixed-hpp);
+ }
+
+ let max=Math.max(...profits), min=Math.min(...profits);
+
+ ctx.beginPath();
+ profits.forEach((v,i)=>{
+  let x=(i/profits.length)*w;
+  let y=h-((v-min)/(max-min))*h;
+  i?ctx.lineTo(x,y):ctx.moveTo(x,y);
+ });
+ ctx.strokeStyle="#22c55e"; ctx.stroke();
+
+ let zero=h-((0-min)/(max-min))*h;
+ ctx.beginPath(); ctx.moveTo(0,zero); ctx.lineTo(w,zero);
+ ctx.strokeStyle="#ef4444"; ctx.stroke();
+}
+
+function hitung(){
+ const baseFee=+fee.value/100;
+ const aff=+affiliate.value/100;
+ const totalFee=document.getElementById("affiliate_toggle").checked?baseFee+aff:baseFee;
+ const fixed=+fixed_input();
+ const target=+target_margin.value;
+
+ const cac=+document.getElementById("cac").value;
+ const adsSpend=+document.getElementById("ads_spend").value;
+ const orders=+document.getElementById("orders").value || 1;
+
+ // FLASHDISK
+ const f_hpp=calc(+f_supplier.value||0,+f_ship.value||0,+f_other.value||0);
+ const f_price=+f_price_input();
+ const f_profit=f_price-(f_price*totalFee)-fixed-f_hpp;
+ const f_margin=f_price?f_profit/f_price*100:0;
+ const f_profit_ads=f_profit-cac;
+ const f_roas=(f_price*orders)/adsSpend;
+
+ const fs=getStatus(f_margin);
+ const fas=adsStatus(f_profit_ads);
+ const frs=roasStatus(f_roas);
+
+ document.getElementById("f_output").innerHTML=
+ `HPP: Rp ${f_hpp}<br>Profit: Rp ${f_profit.toFixed(0)}<br>Margin: ${f_margin.toFixed(1)}%
+ <div class="status ${fs[1]}">${fs[0]}</div>
+ <br><b>After Ads:</b> Rp ${f_profit_ads.toFixed(0)}
+ <div class="status ${fas[1]}">${fas[0]}</div>
+ <br><b>ROAS:</b> ${f_roas.toFixed(2)}
+ <div class="status ${frs[1]}">${frs[0]}</div>
+ <br><b>Harga Ideal:</b> Rp ${getPrice(f_hpp,fixed,totalFee,target)}`;
+
+ renderVisual("f_visual",f_price,f_price*totalFee,fixed,f_hpp,f_profit);
+ drawChart("f_chart",f_hpp,fixed,totalFee);
+
+ // GAMEPAD
+ const g_hpp=calc(+g_supplier.value||0,+g_ship.value||0,+g_other.value||0);
+ const g_price=+g_price_input();
+ const g_profit=g_price-(g_price*totalFee)-fixed-g_hpp;
+ const g_margin=g_price?g_profit/g_price*100:0;
+ const g_profit_ads=g_profit-cac;
+ const g_roas=(g_price*orders)/adsSpend;
+
+ const gs=getStatus(g_margin);
+ const gas=adsStatus(g_profit_ads);
+ const grs=roasStatus(g_roas);
+
+ document.getElementById("g_output").innerHTML=
+ `HPP: Rp ${g_hpp}<br>Profit: Rp ${g_profit.toFixed(0)}<br>Margin: ${g_margin.toFixed(1)}%
+ <div class="status ${gs[1]}">${gs[0]}</div>
+ <br><b>After Ads:</b> Rp ${g_profit_ads.toFixed(0)}
+ <div class="status ${gas[1]}">${gas[0]}</div>
+ <br><b>ROAS:</b> ${g_roas.toFixed(2)}
+ <div class="status ${grs[1]}">${grs[0]}</div>
+ <br><b>Harga Ideal:</b> Rp ${getPrice(g_hpp,fixed,totalFee,target)}`;
+
+ renderVisual("g_visual",g_price,g_price*totalFee,fixed,g_hpp,g_profit);
+ drawChart("g_chart",g_hpp,fixed,totalFee);
+
+ // SAVE HISTORY
+ const now = new Date().toLocaleString();
+ historyData.push({
+  waktu: now,
+  f_hpp, f_price, f_profit, f_margin: f_margin.toFixed(1), f_profit_ads, f_roas: f_roas.toFixed(2),
+  g_hpp, g_price, g_profit, g_margin: g_margin.toFixed(1), g_profit_ads, g_roas: g_roas.toFixed(2),
+  totalFee:(totalFee*100).toFixed(1), cac, adsSpend, orders
+ });
+
+ renderHistory();
+}
+
+function renderHistory(){
+ if(historyData.length===0) return;
+ let html="<table border='1' width='100%'><tr>";
+ Object.keys(historyData[0]).forEach(k=>html+="<th>"+k+"</th>");
+ html+="</tr>";
+ historyData.forEach(r=>{
+  html+="<tr>";
+  Object.values(r).forEach(v=>html+="<td>"+v+"</td>");
+  html+="</tr>";
+ });
+ html+="</table>";
+ document.getElementById("history_table").innerHTML=html;
+}
+
+function exportCSV(){
+ if(historyData.length===0){ alert("Belum ada data"); return; }
+ const headers=Object.keys(historyData[0]).join(",");
+ const rows=historyData.map(o=>Object.values(o).join(","));
+ const csv=[headers,...rows].join("\n");
+
+ const blob=new Blob([csv],{type:"text/csv"});
+ const url=URL.createObjectURL(blob);
+ const a=document.createElement("a");
+ a.href=url;
+ a.download="dashboard_data.csv";
+ a.click();
+}
+
+function f_price_input(){ return document.getElementById("f_price").value||0;}
+function g_price_input(){ return document.getElementById("g_price").value||0;}
+function fixed_input(){ return document.getElementById("fixed").value||0;}
+</script>
+
+</body>
+</html>
